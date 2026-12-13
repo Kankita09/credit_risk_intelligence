@@ -1,864 +1,719 @@
-import streamlit as st
-import pandas as pd
+import os
+import json
+from pathlib import Path
+from io import BytesIO
+
 import numpy as np
+import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
-import json
 import requests
-import os
+import streamlit as st
 
-# ── Page Config ───────────────────────────────────────────────
+
+# -------------------------------------------------------------------
+# Page configuration
+# -------------------------------------------------------------------
 st.set_page_config(
     page_title="Credit Risk Intelligence",
     page_icon="🏦",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# ── Custom CSS ────────────────────────────────────────────────
-st.markdown("""
-<style>
+
+# -------------------------------------------------------------------
+# Styling
+# -------------------------------------------------------------------
+st.markdown(
+    """
+    <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
-
-    html, body, [class*="css"] {
-        font-family: 'Inter', sans-serif;
-    }
-
-    /* Sidebar */
+    html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
     [data-testid="stSidebar"] {
         background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
     }
-    [data-testid="stSidebar"] * {
-        color: #e2e8f0 !important;
-    }
-    [data-testid="stSidebar"] .stRadio label {
-        font-size: 0.95rem;
-        padding: 6px 0;
-    }
-
-    /* Main background */
+    [data-testid="stSidebar"] * { color: #e2e8f0 !important; }
     .main { background-color: #f8fafc; }
-
-    /* KPI Cards */
     .kpi-card {
-        background: white;
-        border-radius: 12px;
-        padding: 20px 24px;
+        background: white; border-radius: 12px; padding: 18px 20px;
         border-left: 4px solid #3b82f6;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-        margin-bottom: 8px;
+        box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 8px;
     }
     .kpi-card.red { border-left-color: #ef4444; }
     .kpi-card.green { border-left-color: #10b981; }
     .kpi-card.amber { border-left-color: #f59e0b; }
     .kpi-card.purple { border-left-color: #8b5cf6; }
-
     .kpi-label {
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        color: black;
-        margin-bottom: 6px;
+        font-size: .75rem; font-weight: 600; text-transform: uppercase;
+        letter-spacing: .08em; color: #64748b; margin-bottom: 6px;
     }
     .kpi-value {
-        font-size: 1.9rem;
-        font-weight: 700;
-        color: #0f172a;
-        line-height: 1;
-        font-family: 'JetBrains Mono', monospace;
+        font-size: 1.7rem; font-weight: 700; color: #0f172a;
+        line-height: 1.15; font-family: 'JetBrains Mono', monospace;
     }
-    .kpi-sub {
-        font-size: 0.78rem;
-        color: #94a3b8;
-        margin-top: 4px;
-    }
-
-    /* Section headers */
+    .kpi-sub { font-size: .78rem; color: #94a3b8; margin-top: 4px; }
     .section-title {
-        font-size: 1.1rem;
-        font-weight: 700;
-        color: white;
-        margin: 24px 0 12px 0;
-        padding-bottom: 8px;
+        font-size: 1.05rem; font-weight: 700; color: #0f172a;
+        margin: 20px 0 12px; padding-bottom: 8px;
         border-bottom: 2px solid #e2e8f0;
     }
-
-    /* Insight cards */
     .insight-card {
-        background: white;
-        border-radius: 10px;
-        padding: 16px 20px;
-        margin: 8px 0;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.07);
-        border-left: 3px solid #3b82f6;
-        font-size: 0.9rem;
-        color: black;
-        line-height: 1.5;
+        background: white; border-radius: 10px; padding: 15px 18px;
+        margin: 8px 0; box-shadow: 0 1px 3px rgba(0,0,0,.07);
+        border-left: 3px solid #3b82f6; font-size: .9rem;
+        color: #334155; line-height: 1.5;
     }
     .insight-card.warning { border-left-color: #f59e0b; }
-    .insight-card.danger  { border-left-color: #ef4444; }
+    .insight-card.danger { border-left-color: #ef4444; }
     .insight-card.success { border-left-color: #10b981; }
-
-    /* Chat messages */
-    .chat-user {
-        background: #3b82f6;
-        color: white;
-        padding: 12px 16px;
-        border-radius: 16px 16px 4px 16px;
-        margin: 8px 0;
-        max-width: 80%;
-        margin-left: auto;
-        font-size: 0.9rem;
-    }
-    .chat-assistant {
-        background: white;
-        color: #1e293b;
-        padding: 14px 18px;
-        border-radius: 16px 16px 16px 4px;
-        margin: 8px 0;
-        max-width: 85%;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-        font-size: 0.9rem;
-        line-height: 1.6;
-        border: 1px solid #e2e8f0;
-    }
-    .chat-label {
-        font-size: 0.72rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        color: #94a3b8;
-        margin-bottom: 4px;
-    }
-
-    /* Page title */
     .page-header {
         background: linear-gradient(135deg, #0f172a 0%, #1e40af 100%);
-        color: white;
-        padding: 28px 32px;
-        border-radius: 14px;
-        margin-bottom: 24px;
+        color: white; padding: 26px 30px; border-radius: 14px;
+        margin-bottom: 22px;
     }
-    .page-header h1 {
-        font-size: 1.6rem;
-        font-weight: 700;
-        margin: 0 0 4px 0;
-        color: white;
-    }
-    .page-header p {
-        font-size: 0.88rem;
-        color: #93c5fd;
-        margin: 0;
-    }
-
-    /* Hide streamlit defaults */
+    .page-header h1 { font-size: 1.55rem; margin: 0 0 5px; color: white; }
+    .page-header p { font-size: .88rem; color: #bfdbfe; margin: 0; }
     #MainMenu, footer, header { visibility: hidden; }
     .block-container { padding-top: 1.5rem; }
-</style>
-""", unsafe_allow_html=True)
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
-# def apply_chart_theme(fig):
-#     fig.update_layout(
-#         font=dict(color="black"),
-#         xaxis=dict(
-#             tickfont=dict(color="black"),
-#             title_font=dict(color="black")
-#         ),
-#         yaxis=dict(
-#             tickfont=dict(color="black"),
-#             title_font=dict(color="black")
-#         ),
-#         legend=dict(font=dict(color="black"))
-#     )
 
-#     fig.update_traces(
-#         textfont=dict(color="black")
-#     )
+# -------------------------------------------------------------------
+# Dataset loading
+# -------------------------------------------------------------------
+DATA_FILE = "app_final.csv"
+GOOGLE_DRIVE_FILE_ID = "1eDMpEgq-zmgNnagODRn5VDZnQEqi1K6j"
 
-#     return fig
-def apply_chart_theme(fig):
-    fig.update_layout(
-        font=dict(color="black"),
 
-        xaxis=dict(
-            tickfont=dict(color="black"),
-            title_font=dict(color="black")
-        ),
-
-        yaxis=dict(
-            tickfont=dict(color="black"),
-            title_font=dict(color="black")
-        ),
-
-        legend=dict(
-            font=dict(color="black")
+def _read_csv_bytes(content: bytes, source: str) -> pd.DataFrame:
+    """Read CSV bytes and raise a useful error for HTML/error responses."""
+    if not content:
+        raise ValueError(f"{source} returned an empty response.")
+    preview = content[:500].lstrip().lower()
+    if preview.startswith(b"<!doctype html") or preview.startswith(b"<html"):
+        raise ValueError(
+            f"{source} returned an HTML page instead of a CSV. "
+            "Check the Google Drive sharing permissions and file ID."
         )
+    try:
+        return pd.read_csv(BytesIO(content), low_memory=False)
+    except Exception as exc:
+        raise ValueError(f"Could not parse CSV from {source}: {exc}") from exc
+
+
+def _download_google_drive(file_id: str) -> pd.DataFrame:
+    """Download a public Google Drive CSV, including its large-file confirmation flow."""
+    session = requests.Session()
+    url = "https://drive.google.com/uc"
+    response = session.get(
+        url,
+        params={"export": "download", "id": file_id},
+        timeout=90,
+    )
+    response.raise_for_status()
+
+    # Google Drive may require a confirmation token for larger files.
+    token = None
+    for key, value in response.cookies.items():
+        if key.startswith("download_warning"):
+            token = value
+            break
+
+    if token:
+        response = session.get(
+            url,
+            params={"export": "download", "id": file_id, "confirm": token},
+            timeout=90,
+        )
+        response.raise_for_status()
+
+    return _read_csv_bytes(response.content, "Google Drive")
+
+
+@st.cache_data(show_spinner=False)
+def load_data() -> tuple[pd.DataFrame, str]:
+    """
+    Loading priority:
+    1. app_final.csv beside app.py (recommended for Streamlit Cloud)
+    2. CSV_URL environment variable / Streamlit secret
+    3. Google Drive file ID configured below
+    """
+    local_candidates = [
+        Path(__file__).resolve().parent / DATA_FILE,
+        Path.cwd() / DATA_FILE,
+    ]
+
+    for path in local_candidates:
+        if path.is_file():
+            try:
+                return pd.read_csv(path, low_memory=False), f"Local file: {path.name}"
+            except Exception as exc:
+                raise RuntimeError(f"Found {path.name}, but could not read it: {exc}") from exc
+
+    csv_url = os.getenv("CSV_URL", "").strip()
+    try:
+        csv_url = st.secrets.get("CSV_URL", csv_url).strip()
+    except Exception:
+        pass
+
+    if csv_url:
+        response = requests.get(csv_url, timeout=90)
+        response.raise_for_status()
+        return _read_csv_bytes(response.content, "CSV_URL"), "CSV_URL"
+
+    drive_id = os.getenv("GOOGLE_DRIVE_FILE_ID", GOOGLE_DRIVE_FILE_ID).strip()
+    try:
+        drive_id = st.secrets.get("GOOGLE_DRIVE_FILE_ID", drive_id).strip()
+    except Exception:
+        pass
+
+    if drive_id:
+        return _download_google_drive(drive_id), "Google Drive"
+
+    raise FileNotFoundError(
+        "app_final.csv was not found. Put it in the same folder as app.py "
+        "or configure CSV_URL / GOOGLE_DRIVE_FILE_ID."
     )
 
-    return fig
 
-# ── Data Loading ──────────────────────────────────────────────
-# @st.cache_data
-# def load_data():
-#     # Try local path first, then Google Drive path
-#     paths = [
-#         "app_final.csv",
-#         os.path.expanduser("~/Desktop/financial_assistant/app_final.csv"),
-#     ]
-#     for path in paths:
-#         if os.path.exists(path):
-#             df = pd.read_csv(path)
-#             return df
-#     st.error("❌ Could not find app_final.csv. Please place it in the same folder as app.py")
-#     st.stop()
-
-
-@st.cache_data
-def load_data():
-    return pd.read_csv("app_final.csv")
-
-@st.cache_data
-def load_summary():
-    paths = [
-        "summary_stats.json",
-        os.path.expanduser("~/Desktop/financial_assistant/summary_stats.json"),
+@st.cache_data(show_spinner=False)
+def load_summary() -> dict:
+    candidates = [
+        Path(__file__).resolve().parent / "summary_stats.json",
+        Path.cwd() / "summary_stats.json",
     ]
-    for path in paths:
-        if os.path.exists(path):
-            with open(path) as f:
-                return json.load(f)
+    for path in candidates:
+        if path.is_file():
+            try:
+                with path.open("r", encoding="utf-8") as file:
+                    return json.load(file)
+            except Exception:
+                return {}
     return {}
 
-df = load_data()
-summary = load_summary()
-if 'AGE_GROUP' not in df.columns and 'AGE_YEARS' in df.columns:
-    df['AGE_GROUP'] = pd.cut(
-        df['AGE_YEARS'],
-        bins=[20, 30, 40, 50, 60, 70],
-        labels=['20-30', '30-40', '40-50', '50-60', '60-70']
+
+def prepare_data(data: pd.DataFrame) -> pd.DataFrame:
+    """Normalize column names and create the derived fields used by the dashboard."""
+    data = data.copy()
+    data.columns = data.columns.astype(str).str.strip()
+    data = data.loc[:, ~data.columns.duplicated()]
+
+    # Numeric conversion for fields used in calculations/charts.
+    numeric_columns = [
+        "TARGET", "AMT_CREDIT", "AMT_INCOME_TOTAL", "AMT_ANNUITY",
+        "AGE_YEARS", "DAYS_BIRTH", "BUREAU_LOAN_COUNT",
+        "EXT_SOURCE_2", "EXT_SOURCE_3",
+    ]
+    for col in numeric_columns:
+        if col in data.columns:
+            data[col] = pd.to_numeric(data[col], errors="coerce")
+
+    # Home Credit DAYS_BIRTH values are negative days before the application.
+    if "AGE_YEARS" not in data.columns and "DAYS_BIRTH" in data.columns:
+        data["AGE_YEARS"] = data["DAYS_BIRTH"].abs() / 365.25
+
+    if "AGE_GROUP" not in data.columns and "AGE_YEARS" in data.columns:
+        data["AGE_GROUP"] = pd.cut(
+            data["AGE_YEARS"],
+            bins=[0, 30, 40, 50, 60, 70, np.inf],
+            labels=["Under 30", "30-40", "40-50", "50-60", "60-70", "70+"],
+            right=False,
+        )
+
+    if (
+        "CREDIT_INCOME_RATIO" not in data.columns
+        and {"AMT_CREDIT", "AMT_INCOME_TOTAL"}.issubset(data.columns)
+    ):
+        income = data["AMT_INCOME_TOTAL"].replace(0, np.nan)
+        data["CREDIT_INCOME_RATIO"] = data["AMT_CREDIT"] / income
+
+    if (
+        "ANNUITY_INCOME_RATIO" not in data.columns
+        and {"AMT_ANNUITY", "AMT_INCOME_TOTAL"}.issubset(data.columns)
+    ):
+        income = data["AMT_INCOME_TOTAL"].replace(0, np.nan)
+        data["ANNUITY_INCOME_RATIO"] = data["AMT_ANNUITY"] / income
+
+    return data
+
+
+def has_columns(data: pd.DataFrame, columns: list[str]) -> bool:
+    return all(col in data.columns for col in columns)
+
+
+def section(title: str) -> None:
+    st.markdown(f'<div class="section-title">{title}</div>', unsafe_allow_html=True)
+
+
+def header(title: str, subtitle: str) -> None:
+    st.markdown(
+        f'<div class="page-header"><h1>{title}</h1><p>{subtitle}</p></div>',
+        unsafe_allow_html=True,
     )
 
-# Ensure derived columns exist
-# if 'AGE_GROUP' not in df.columns:
-#     df['AGE_YEARS'] = (df['DAYS_BIRTH'] / 365).round(1)
-#     df['AGE_GROUP'] = pd.cut(df['AGE_YEARS'],
-#                               bins=[20, 30, 40, 50, 60, 70],
-#                               labels=['20-30', '30-40', '40-50', '50-60', '60-70'])
-if 'CREDIT_INCOME_RATIO' not in df.columns:
-    df['CREDIT_INCOME_RATIO'] = df['AMT_CREDIT'] / df['AMT_INCOME_TOTAL']
-if 'ANNUITY_INCOME_RATIO' not in df.columns:
-    df['ANNUITY_INCOME_RATIO'] = df['AMT_ANNUITY'] / df['AMT_INCOME_TOTAL']
 
-# ── Sidebar Navigation ────────────────────────────────────────
+def show_missing(columns: list[str]) -> None:
+    st.info("This chart needs columns that are not present in the loaded CSV: " + ", ".join(columns))
+
+
+# Load data with a visible, actionable error instead of a raw traceback.
+try:
+    with st.spinner("Loading credit risk dataset..."):
+        raw_df, data_source = load_data()
+        df = prepare_data(raw_df)
+        summary = load_summary()
+except Exception as exc:
+    st.error("The credit-risk dataset could not be loaded.")
+    st.markdown(
+        """
+        **Recommended fix**
+        1. Place `app_final.csv` in the same folder as `app.py`.
+        2. Ensure the filename is exactly `app_final.csv` (including capitalization).
+        3. If deploying on Streamlit Community Cloud, commit both files to the
+           GitHub repository, or configure a valid `CSV_URL` / Google Drive ID.
+        """
+    )
+    st.code(str(exc))
+    st.stop()
+
+
+# Minimum fields required for the core dashboard.
+required = ["TARGET"]
+missing_required = [col for col in required if col not in df.columns]
+if missing_required:
+    st.error(
+        "The CSV loaded, but it is not the expected application-level dataset. "
+        f"Missing required column(s): {', '.join(missing_required)}"
+    )
+    st.write("Columns found in this CSV:", df.columns.tolist())
+    st.stop()
+
+# Ensure TARGET is clean and usable.
+df["TARGET"] = pd.to_numeric(df["TARGET"], errors="coerce")
+df = df[df["TARGET"].isin([0, 1])].copy()
+if df.empty:
+    st.error("No usable TARGET values (0/1) were found in the CSV.")
+    st.stop()
+
+
+# -------------------------------------------------------------------
+# Sidebar and global filters
+# -------------------------------------------------------------------
+pages = [
+    "📊 Executive Overview",
+    "🔍 Risk Segmentation",
+    "📈 Credit Behavior",
+    "🤖 AI Assistant",
+]
 with st.sidebar:
     st.markdown("### 🏦 Credit Risk Intelligence")
     st.markdown("*Home Credit Default Analysis*")
     st.markdown("---")
-    page = st.radio(
-        "Navigate",
-        ["📊 Executive Overview", "🔍 Risk Segmentation", "📈 Credit Behavior", "🤖 AI Assistant"],
-        label_visibility="collapsed"
-    )
+    page = st.radio("Navigate", pages, label_visibility="collapsed")
     st.markdown("---")
     st.markdown("**Dataset**")
-    st.markdown(f"- {df.shape[0]:,} applicants")
+    st.markdown(f"- {len(df):,} applicants")
     st.markdown(f"- {df.shape[1]} features")
-    st.markdown(f"- 5 source tables merged")
+    st.caption(f"Loaded from: {data_source}")
     st.markdown("---")
     st.markdown("**Global Filters**")
-    gender_filter = st.multiselect(
-        "Gender", options=df['CODE_GENDER'].unique().tolist(),
-        default=df['CODE_GENDER'].unique().tolist()
-    )
-    loan_type_filter = st.multiselect(
-        "Loan Type", options=df['NAME_CONTRACT_TYPE'].unique().tolist(),
-        default=df['NAME_CONTRACT_TYPE'].unique().tolist()
-    )
-    age_range = st.slider("Age Range", 20, 70, (20, 70))
 
-# ── Apply Filters ─────────────────────────────────────────────
-filtered = df[
-    df['CODE_GENDER'].isin(gender_filter) &
-    df['NAME_CONTRACT_TYPE'].isin(loan_type_filter) &
-    df['AGE_YEARS'].between(age_range[0], age_range[1])
-].copy()
+    if "CODE_GENDER" in df.columns:
+        gender_options = sorted(df["CODE_GENDER"].dropna().astype(str).unique().tolist())
+        gender_filter = st.multiselect("Gender", gender_options, default=gender_options)
+    else:
+        gender_filter = None
+
+    if "NAME_CONTRACT_TYPE" in df.columns:
+        loan_options = sorted(df["NAME_CONTRACT_TYPE"].dropna().astype(str).unique().tolist())
+        loan_type_filter = st.multiselect("Loan Type", loan_options, default=loan_options)
+    else:
+        loan_type_filter = None
+
+    if "AGE_YEARS" in df.columns and df["AGE_YEARS"].notna().any():
+        min_age = max(0, int(np.floor(df["AGE_YEARS"].min())))
+        max_age = int(np.ceil(df["AGE_YEARS"].max()))
+        age_range = st.slider(
+            "Age Range",
+            min_value=min_age,
+            max_value=max_age,
+            value=(min_age, max_age),
+        )
+    else:
+        age_range = None
+
+
+filtered = df.copy()
+if gender_filter is not None:
+    filtered = filtered[filtered["CODE_GENDER"].astype(str).isin(gender_filter)]
+if loan_type_filter is not None:
+    filtered = filtered[filtered["NAME_CONTRACT_TYPE"].astype(str).isin(loan_type_filter)]
+if age_range is not None:
+    filtered = filtered[filtered["AGE_YEARS"].between(age_range[0], age_range[1])]
 
 total = len(filtered)
-defaults = filtered['TARGET'].sum()
-default_rate = defaults / total * 100 if total > 0 else 0
+defaults = int(filtered["TARGET"].sum()) if total else 0
+default_rate = defaults / total * 100 if total else 0.0
 
-# ════════════════════════════════════════════════════════════════
-# PAGE 1 — EXECUTIVE OVERVIEW
-# ════════════════════════════════════════════════════════════════
+
+# -------------------------------------------------------------------
+# PAGE 1 - EXECUTIVE OVERVIEW
+# -------------------------------------------------------------------
 if page == "📊 Executive Overview":
-    st.markdown("""
-    <div class="page-header">
-        <h1>📊 Executive Overview</h1>
-        <p>Portfolio-level credit risk summary · Home Credit Default Dataset · 307,511 applicants</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # ── KPI Row
-    c1, c2, c3, c4, c5 = st.columns(5)
-    with c1:
-        st.markdown(f"""<div class="kpi-card blue">
-            <div class="kpi-label">Total Applicants</div>
-            <div class="kpi-value">{total:,}</div>
-            <div class="kpi-sub">filtered selection</div>
-        </div>""", unsafe_allow_html=True)
-    with c2:
-        st.markdown(f"""<div class="kpi-card red">
-            <div class="kpi-label">Default Rate</div>
-            <div class="kpi-value">{default_rate:.1f}%</div>
-            <div class="kpi-sub">{int(defaults):,} defaults</div>
-        </div>""", unsafe_allow_html=True)
-    with c3:
-        avg_credit = filtered['AMT_CREDIT'].mean()
-        st.markdown(f"""<div class="kpi-card green">
-            <div class="kpi-label">Avg Loan Amount</div>
-            <div class="kpi-value">${avg_credit:,.0f}</div>
-            <div class="kpi-sub">per applicant</div>
-        </div>""", unsafe_allow_html=True)
-    with c4:
-        avg_income = filtered['AMT_INCOME_TOTAL'].mean()
-        st.markdown(f"""<div class="kpi-card amber">
-            <div class="kpi-label">Avg Annual Income</div>
-            <div class="kpi-value">${avg_income:,.0f}</div>
-            <div class="kpi-sub">per applicant</div>
-        </div>""", unsafe_allow_html=True)
-    with c5:
-        avg_age = filtered['AGE_YEARS'].mean()
-        st.markdown(f"""<div class="kpi-card purple">
-            <div class="kpi-label">Avg Applicant Age</div>
-            <div class="kpi-value">{avg_age:.1f}</div>
-            <div class="kpi-sub">years old</div>
-        </div>""", unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-    col1, col2 = st.columns([1, 1])
-
-    with col1:
-        st.markdown('<div class="section-title">Loan Default Distribution</div>', unsafe_allow_html=True)
-        fig = go.Figure(go.Pie(
-            labels=['Repaid', 'Defaulted'],
-            values=[total - defaults, defaults],
-            hole=0.6,
-            marker_colors=['#10b981', '#ef4444'],
-            textinfo='label+percent',
-            textfont_size=13,
-        ))
-        fig.update_layout(
-            showlegend=False, height=300,
-            margin=dict(t=10, b=10, l=10, r=10),
-            annotations=[dict(text=f'{default_rate:.1f}%<br>Default', x=0.5, y=0.5,
-                            font_size=16, showarrow=False, font_color='#0f172a')]
-        )
-        # st.plotly_chart(fig, use_container_width=True)
-        apply_chart_theme(fig)
-        st.plotly_chart(fig, use_container_width=True)
-
-    with col2:
-        st.markdown('<div class="section-title">Loan Amount Distribution</div>', unsafe_allow_html=True)
-        fig2 = go.Figure()
-        fig2.add_trace(go.Histogram(
-            x=filtered[filtered['TARGET']==0]['AMT_CREDIT'].clip(0, 1500000),
-            name='Repaid', marker_color='#10b981', opacity=0.7, nbinsx=50
-        ))
-        fig2.add_trace(go.Histogram(
-            x=filtered[filtered['TARGET']==1]['AMT_CREDIT'].clip(0, 1500000),
-            name='Defaulted', marker_color='#ef4444', opacity=0.7, nbinsx=50
-        ))
-        fig2.update_layout(
-            barmode='overlay', height=300,
-            margin=dict(t=10, b=40, l=40, r=10),
-            xaxis_title='Loan Amount ($)',
-            yaxis_title='Count',
-            legend=dict(orientation='h', y=1.1),
-            plot_bgcolor='white', paper_bgcolor='white'
-        )
-        # st.plotly_chart(fig2, use_container_width=True)
-        apply_chart_theme(fig2)
-        st.plotly_chart(fig2, use_container_width=True)
-
-    # ── Key Insights
-    st.markdown('<div class="section-title">🔑 Key Findings</div>', unsafe_allow_html=True)
-    i1, i2, i3 = st.columns(3)
-    with i1:
-        st.markdown("""<div class="insight-card danger">
-            <strong>🔴 Extreme Risk Segment</strong><br>
-            Applicants on maternity leave default at <strong>40%</strong> — nearly 5× the portfolio average.
-            Unemployed applicants follow at <strong>36.4%</strong>.
-        </div>""", unsafe_allow_html=True)
-    with i2:
-        st.markdown("""<div class="insight-card warning">
-            <strong>🟡 Age-Driven Risk</strong><br>
-            Borrowers aged <strong>20–30</strong> show an 11.4% default rate — the highest of any age group.
-            Risk declines steadily with age.
-        </div>""", unsafe_allow_html=True)
-    with i3:
-        st.markdown("""<div class="insight-card success">
-            <strong>🟢 Best Predictor</strong><br>
-            <strong>EXT_SOURCE_2 & EXT_SOURCE_3</strong> (external credit scores) are the strongest
-            predictors — higher scores consistently mean lower default risk.
-        </div>""", unsafe_allow_html=True)
-
-    # ── Default by Income Type
-    st.markdown('<div class="section-title">Default Rate by Income Type</div>', unsafe_allow_html=True)
-    income_def = filtered.groupby('NAME_INCOME_TYPE')['TARGET'].mean().reset_index()
-    income_def.columns = ['Income Type', 'Default Rate']
-    income_def['Default Rate'] = (income_def['Default Rate'] * 100).round(2)
-    income_def = income_def.sort_values('Default Rate', ascending=True)
-    income_def['Color'] = income_def['Default Rate'].apply(
-        lambda x: '#ef4444' if x > 20 else '#f59e0b' if x > 8 else '#10b981'
+    header(
+        "📊 Executive Overview",
+        "Portfolio-level credit risk summary · Home Credit Default Risk dataset",
     )
-    # fig3 = go.Figure(go.Bar(
-    #     x=income_def['Default Rate'], y=income_def['Income Type'],
-    #     orientation='h', marker_color=income_def['Color'],
-    #     text=income_def['Default Rate'].apply(lambda x: f'{x:.1f}%'),
-    #     textposition='outside'
-    fig3 = go.Figure(go.Bar(
-    x=income_def['Default Rate'],
-    y=income_def['Income Type'],
-    orientation='h',
-    marker_color=income_def['Color'],
-    text=income_def['Default Rate'].apply(lambda x: f'{x:.1f}%'),
-    textposition='outside',
-    textfont=dict(color='black')
-    ))
-    fig3.update_layout(
-        height=320, margin=dict(t=10, b=10, l=10, r=60),
-        xaxis_title='Default Rate (%)', plot_bgcolor='white', paper_bgcolor='white',
-        xaxis=dict(gridcolor='#f1f5f9')
-    )
-    apply_chart_theme(fig3)
-    st.plotly_chart(fig3, use_container_width=True)
-    # st.plotly_chart(fig3, use_container_width=True)
 
+    kpi_cols = st.columns(5)
+    kpis = [
+        ("Total Applicants", f"{total:,}", "Filtered selection", "blue"),
+        ("Default Rate", f"{default_rate:.1f}%", f"{defaults:,} defaults", "red"),
+    ]
+    if "AMT_CREDIT" in filtered.columns:
+        kpis.append(("Avg Loan Amount", f"{filtered['AMT_CREDIT'].mean():,.0f}", "Per applicant", "green"))
+    if "AMT_INCOME_TOTAL" in filtered.columns:
+        kpis.append(("Avg Annual Income", f"{filtered['AMT_INCOME_TOTAL'].mean():,.0f}", "Per applicant", "amber"))
+    if "AGE_YEARS" in filtered.columns:
+        kpis.append(("Avg Applicant Age", f"{filtered['AGE_YEARS'].mean():.1f}", "Years old", "purple"))
 
-# ════════════════════════════════════════════════════════════════
-# PAGE 2 — RISK SEGMENTATION
-# ════════════════════════════════════════════════════════════════
-elif page == "🔍 Risk Segmentation":
-    st.markdown("""
-    <div class="page-header">
-        <h1>🔍 Risk Segmentation</h1>
-        <p>Deep-dive into how demographics, education, and family status drive default risk</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        # Education
-        st.markdown('<div class="section-title">Default Rate by Education</div>', unsafe_allow_html=True)
-        edu = filtered.groupby('NAME_EDUCATION_TYPE')['TARGET'].mean().reset_index()
-        edu.columns = ['Education', 'Default Rate']
-        edu['Default Rate'] = (edu['Default Rate'] * 100).round(2)
-        edu = edu.sort_values('Default Rate', ascending=True)
-        fig = px.bar(edu, x='Default Rate', y='Education', orientation='h',
-                     color='Default Rate', color_continuous_scale=['#10b981', '#f59e0b', '#ef4444'],
-                     text=edu['Default Rate'].apply(lambda x: f'{x:.1f}%'))
-        fig.update_traces(textposition='outside')
-        fig.update_layout(height=280, margin=dict(t=10, b=10, l=10, r=60),
-                         coloraxis_showscale=False, plot_bgcolor='white', paper_bgcolor='white')
-        # st.plotly_chart(fig, use_container_width=True)
-        apply_chart_theme(fig)
-        st.plotly_chart(fig, use_container_width=True)
-
-    with col2:
-        # Family Status
-        st.markdown('<div class="section-title">Default Rate by Family Status</div>', unsafe_allow_html=True)
-        fam = filtered.groupby('NAME_FAMILY_STATUS')['TARGET'].mean().reset_index()
-        fam.columns = ['Family Status', 'Default Rate']
-        fam['Default Rate'] = (fam['Default Rate'] * 100).round(2)
-        fam = fam.sort_values('Default Rate', ascending=True)
-        fig2 = px.bar(fam, x='Default Rate', y='Family Status', orientation='h',
-                      color='Default Rate', color_continuous_scale=['#10b981', '#f59e0b', '#ef4444'],
-                      text=fam['Default Rate'].apply(lambda x: f'{x:.1f}%'))
-        fig2.update_traces(textposition='outside')
-        fig2.update_layout(height=280, margin=dict(t=10, b=10, l=10, r=60),
-                          coloraxis_showscale=False, plot_bgcolor='white', paper_bgcolor='white')
-        apply_chart_theme(fig2)
-        st.plotly_chart(fig2, use_container_width=True)
-        # st.plotly_chart(fig2, use_container_width=True)
-
-    col3, col4 = st.columns(2)
-
-    with col3:
-        # Age Group
-        st.markdown('<div class="section-title">Default Rate by Age Group</div>', unsafe_allow_html=True)
-        age_def = filtered.groupby('AGE_GROUP', observed=True)['TARGET'].mean().reset_index()
-        age_def.columns = ['Age Group', 'Default Rate']
-        age_def['Default Rate'] = (age_def['Default Rate'] * 100).round(2)
-        colors_age = ['#ef4444', '#f59e0b', '#10b981', '#10b981', '#10b981']
-        fig3 = go.Figure(go.Bar(
-            x=age_def['Age Group'].astype(str), y=age_def['Default Rate'],
-            marker_color=colors_age,
-            text=age_def['Default Rate'].apply(lambda x: f'{x:.1f}%'),
-            textposition='outside'
-        ))
-        fig3.update_layout(height=280, margin=dict(t=30, b=10, l=10, r=10),
-                          yaxis_title='Default Rate (%)', plot_bgcolor='white',
-                          paper_bgcolor='white', yaxis=dict(gridcolor='#f1f5f9'))
-        apply_chart_theme(fig3)
-        st.plotly_chart(fig3, use_container_width=True)
-        # st.plotly_chart(fig3, use_container_width=True)
-
-    with col4:
-        # Housing Type
-        st.markdown('<div class="section-title">Default Rate by Housing Type</div>', unsafe_allow_html=True)
-        hous = filtered.groupby('NAME_HOUSING_TYPE')['TARGET'].mean().reset_index()
-        hous.columns = ['Housing Type', 'Default Rate']
-        hous['Default Rate'] = (hous['Default Rate'] * 100).round(2)
-        hous = hous.sort_values('Default Rate', ascending=True)
-        fig4 = px.bar(hous, x='Default Rate', y='Housing Type', orientation='h',
-                      color='Default Rate', color_continuous_scale=['#10b981', '#f59e0b', '#ef4444'],
-                      text=hous['Default Rate'].apply(lambda x: f'{x:.1f}%'))
-        fig4.update_traces(textposition='outside')
-        fig4.update_layout(height=280, margin=dict(t=10, b=10, l=10, r=60),
-                          coloraxis_showscale=False, plot_bgcolor='white', paper_bgcolor='white')
-        apply_chart_theme(fig4)
-        st.plotly_chart(fig4, use_container_width=True)
-        # st.plotly_chart(fig4, use_container_width=True)
-
-    # Risk Matrix
-    st.markdown('<div class="section-title">📊 Risk Heatmap — Education × Family Status</div>',
-                unsafe_allow_html=True)
-    pivot = filtered.pivot_table(values='TARGET', index='NAME_EDUCATION_TYPE',
-                                  columns='NAME_FAMILY_STATUS', aggfunc='mean') * 100
-    fig5 = px.imshow(pivot.round(1), color_continuous_scale='RdYlGn_r',
-                     text_auto=True, aspect='auto')
-    fig5.update_layout(height=320, margin=dict(t=10, b=10, l=10, r=10),
-                       coloraxis_colorbar=dict(title='Default %'))
-    apply_chart_theme(fig5)
-    st.plotly_chart(fig5, use_container_width=True)
-    # st.plotly_chart(fig5, use_container_width=True)
-    st.caption("💡 Darker red = higher default risk. Use this to identify compounding risk factors.")
-
-
-# ════════════════════════════════════════════════════════════════
-# PAGE 3 — CREDIT BEHAVIOR
-# ════════════════════════════════════════════════════════════════
-elif page == "📈 Credit Behavior":
-    st.markdown("""
-    <div class="page-header">
-        <h1>📈 Credit Behavior Analysis</h1>
-        <p>How income, loan amounts, repayment history, and bureau data reveal default patterns</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.markdown('<div class="section-title">Income vs Loan Amount</div>', unsafe_allow_html=True)
-        sample = filtered.sample(min(5000, len(filtered)), random_state=42)
-        fig = px.scatter(
-            sample, x='AMT_INCOME_TOTAL', y='AMT_CREDIT',
-            color=sample['TARGET'].map({0: 'Repaid', 1: 'Defaulted'}),
-            color_discrete_map={'Repaid': '#10b981', 'Defaulted': '#ef4444'},
-            opacity=0.4, size_max=4
-        )
-        fig.update_layout(height=320, margin=dict(t=10, b=40, l=40, r=10),
-                         xaxis_range=[0, 1000000], yaxis_range=[0, 3000000],
-                         plot_bgcolor='white', paper_bgcolor='white',
-                         xaxis=dict(gridcolor='#f1f5f9'), yaxis=dict(gridcolor='#f1f5f9'),
-                         legend=dict(orientation='h', y=1.08))
-        # st.plotly_chart(fig, use_container_width=True)
-        apply_chart_theme(fig)
-        st.plotly_chart(fig, use_container_width=True)
-
-    with col2:
-        st.markdown('<div class="section-title">Credit-to-Income Ratio by Default Status</div>',
-                    unsafe_allow_html=True)
-        fig2 = go.Figure()
-        for target, name, color in [(0, 'Repaid', '#10b981'), (1, 'Defaulted', '#ef4444')]:
-            fig2.add_trace(go.Violin(
-                y=filtered[filtered['TARGET']==target]['CREDIT_INCOME_RATIO'].clip(0, 15),
-                name=name, fillcolor=color, line_color=color, opacity=0.7, box_visible=True
-            ))
-        fig2.update_layout(height=320, margin=dict(t=10, b=10, l=10, r=10),
-                          yaxis_title='Credit / Income Ratio',
-                          plot_bgcolor='white', paper_bgcolor='white')
-        # st.plotly_chart(fig2, use_container_width=True)
-        apply_chart_theme(fig2)
-        st.plotly_chart(fig2, use_container_width=True)
-
-    col3, col4 = st.columns(2)
-
-    with col3:
-        st.markdown('<div class="section-title">EXT_SOURCE Scores vs Default</div>',
-                    unsafe_allow_html=True)
-        fig3 = go.Figure()
-        for source in ['EXT_SOURCE_2', 'EXT_SOURCE_3']:
-            for target, name, color in [(0, 'Repaid', '#10b981'), (1, 'Defaulted', '#ef4444')]:
-                sub = filtered[filtered['TARGET']==target][source].dropna()
-                fig3.add_trace(go.Box(
-                    y=sub, name=f'{source[-1]} – {name}',
-                    marker_color=color, opacity=0.8,
-                    boxmean=True
-                ))
-        fig3.update_layout(height=320, margin=dict(t=10, b=10, l=10, r=10),
-                          yaxis_title='External Credit Score',
-                          plot_bgcolor='white', paper_bgcolor='white',
-                          showlegend=False)
-        # st.plotly_chart(fig3, use_container_width=True)
-        apply_chart_theme(fig3)
-        st.plotly_chart(fig3, use_container_width=True)
-
-    with col4:
-        st.markdown('<div class="section-title">Bureau Loan Count vs Default Rate</div>',
-                    unsafe_allow_html=True)
-        if 'BUREAU_LOAN_COUNT' in filtered.columns:
-            filtered['BUREAU_LOAN_BUCKET'] = pd.cut(
-                filtered['BUREAU_LOAN_COUNT'],
-                bins=[-1, 0, 2, 5, 10, 100],
-                labels=['0 loans', '1-2 loans', '3-5 loans', '6-10 loans', '10+ loans']
+    for col, (label, value, sub, color) in zip(kpi_cols, kpis):
+        with col:
+            st.markdown(
+                f'<div class="kpi-card {color}"><div class="kpi-label">{label}</div>'
+                f'<div class="kpi-value">{value}</div><div class="kpi-sub">{sub}</div></div>',
+                unsafe_allow_html=True,
             )
-            bureau_def = filtered.groupby('BUREAU_LOAN_BUCKET', observed=True)['TARGET'].mean().reset_index()
-            bureau_def['Default Rate'] = (bureau_def['TARGET'] * 100).round(2)
-            fig4 = go.Figure(go.Bar(
-                x=bureau_def['BUREAU_LOAN_BUCKET'].astype(str),
-                y=bureau_def['Default Rate'],
-                marker_color='#8b5cf6',
-                text=bureau_def['Default Rate'].apply(lambda x: f'{x:.1f}%'),
-                textposition='outside'
-                
+
+    left, right = st.columns(2)
+    with left:
+        section("Loan Default Distribution")
+        if total:
+            fig = go.Figure(go.Pie(
+                labels=["Repaid", "Defaulted"],
+                values=[total - defaults, defaults],
+                hole=0.6,
+                marker_colors=["#10b981", "#ef4444"],
+                textinfo="label+percent",
             ))
-            fig4.update_layout(height=320, margin=dict(t=30, b=10, l=10, r=10),
-                              yaxis_title='Default Rate (%)',
-                              plot_bgcolor='white', paper_bgcolor='white',
-                              yaxis=dict(gridcolor='#f1f5f9'))
-            # st.plotly_chart(fig4, use_container_width=True)
-            apply_chart_theme(fig4)
-            st.plotly_chart(fig4, use_container_width=True)
+            fig.update_layout(
+                height=300, showlegend=False,
+                margin=dict(t=10, b=10, l=10, r=10),
+                annotations=[dict(
+                    text=f"{default_rate:.1f}%<br>Default",
+                    x=.5, y=.5, showarrow=False, font_size=16,
+                )],
+            )
+            st.plotly_chart(fig, use_container_width=True)
         else:
-            st.info("Bureau data not available in filtered selection.")
+            st.info("No applicants match the selected filters.")
 
-    # Annuity burden
-    st.markdown('<div class="section-title">Monthly Payment Burden (Annuity/Income) Distribution</div>',
-                unsafe_allow_html=True)
-    fig5 = go.Figure()
-    for target, name, color in [(0, 'Repaid', '#10b981'), (1, 'Defaulted', '#ef4444')]:
-        fig5.add_trace(go.Histogram(
-            x=filtered[filtered['TARGET']==target]['ANNUITY_INCOME_RATIO'].clip(0, 0.5),
-            name=name, marker_color=color, opacity=0.65,
-            nbinsx=60, histnorm='percent'
-        ))
-    fig5.update_layout(
-        barmode='overlay', height=280,
-        margin=dict(t=10, b=40, l=40, r=10),
-        xaxis_title='Monthly Payment / Annual Income',
-        yaxis_title='% of Applicants',
-        plot_bgcolor='white', paper_bgcolor='white',
-        legend=dict(orientation='h', y=1.08),
-        xaxis=dict(gridcolor='#f1f5f9'), yaxis=dict(gridcolor='#f1f5f9')
-    )
-    # st.plotly_chart(fig5, use_container_width=True)
-    apply_chart_theme(fig5)
-    st.plotly_chart(fig5, use_container_width=True)
-    st.caption("💡 Defaulters tend to have a higher payment-to-income ratio, indicating financial overextension.")
-
-
-# ════════════════════════════════════════════════════════════════
-# PAGE 4 — AI ASSISTANT
-# ════════════════════════════════════════════════════════════════
-elif page == "🤖 AI Assistant":
-    st.markdown("""
-    <div class="page-header">
-        <h1>🤖 AI Financial Data Assistant</h1>
-        <p>Ask questions about the dataset in plain English · Powered by Grok AI</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # Example questions
-    col_ex1, col_ex2, col_ex3 = st.columns(3)
-    with col_ex1:
-        st.markdown("""<div class="insight-card success">
-            <strong>✅ Try asking:</strong><br>
-            "What is the default rate for male vs female applicants?"<br><br>
-            "Which income type has the highest default risk?"<br><br>
-            "How many applicants have more than 5 bureau loans?"
-        </div>""", unsafe_allow_html=True)
-    with col_ex2:
-        st.markdown("""<div class="insight-card warning">
-            <strong>✅ Also works well:</strong><br>
-            "What percentage of applicants are aged 20-30?"<br><br>
-            "Compare cash loans vs revolving loans default rate"<br><br>
-            "What is the average income of defaulted applicants?"
-        </div>""", unsafe_allow_html=True)
-    with col_ex3:
-        st.markdown("""<div class="insight-card danger">
-            <strong>⚠️ Known limitations:</strong><br>
-            "Predict if this new customer will default" — needs ML model<br><br>
-            "Show me trends over time" — dataset has no dates<br><br>
-            "Why did customer X default?" — no individual-level causality
-        </div>""", unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # Build dataset context for AI
-    def build_context(df):
-        default_rate = df['TARGET'].mean() * 100
-        income_def = df.groupby('NAME_INCOME_TYPE')['TARGET'].mean() * 100
-        edu_def = df.groupby('NAME_EDUCATION_TYPE')['TARGET'].mean() * 100
-        gender_def = df.groupby('CODE_GENDER')['TARGET'].mean() * 100
-        age_def = df.groupby('AGE_GROUP', observed=True)['TARGET'].mean() * 100
-        loan_def = df.groupby('NAME_CONTRACT_TYPE')['TARGET'].mean() * 100
-        housing_def = df.groupby('NAME_HOUSING_TYPE')['TARGET'].mean() * 100
-        family_def = df.groupby('NAME_FAMILY_STATUS')['TARGET'].mean() * 100
-
-        context = f"""
-You are a financial data analyst assistant. You have access to the Home Credit Default Risk dataset.
-
-DATASET SUMMARY:
-- Total applicants: {len(df):,}
-- Total defaults: {int(df['TARGET'].sum()):,}
-- Overall default rate: {default_rate:.2f}%
-- Average loan amount: ${df['AMT_CREDIT'].mean():,.0f}
-- Average income: ${df['AMT_INCOME_TOTAL'].mean():,.0f}
-- Average age: {df['AGE_YEARS'].mean():.1f} years
-
-DEFAULT RATES BY SEGMENT:
-
-By Income Type:
-{income_def.round(2).to_string()}
-
-By Education:
-{edu_def.round(2).to_string()}
-
-By Gender:
-{gender_def.round(2).to_string()}
-
-By Age Group:
-{age_def.round(2).to_string()}
-
-By Loan Type:
-{loan_def.round(2).to_string()}
-
-By Housing Type:
-{housing_def.round(2).to_string()}
-
-By Family Status:
-{family_def.round(2).to_string()}
-
-KEY STATISTICS:
-- Highest risk income type: Maternity leave (40.0%)
-- Lowest risk income type: Student (0.0%), Businessman (0.0%)
-- Highest risk age group: 20-30 years (11.4%)
-- Highest risk education: Lower secondary (10.9%)
-- Strongest predictors: EXT_SOURCE_2 (corr -0.160), EXT_SOURCE_3 (corr -0.156), AGE_YEARS (corr -0.078)
-- Rented apartment applicants default at 12.3% vs house owners at 7.8%
-
-ADDITIONAL COUNTS:
-- Male applicants: {(df['CODE_GENDER']=='M').sum():,} ({(df['CODE_GENDER']=='M').mean()*100:.1f}%)
-- Female applicants: {(df['CODE_GENDER']=='F').sum():,} ({(df['CODE_GENDER']=='F').mean()*100:.1f}%)
-- Cash loans: {(df['NAME_CONTRACT_TYPE']=='Cash loans').sum():,}
-- Revolving loans: {(df['NAME_CONTRACT_TYPE']=='Revolving loans').sum():,}
-- Applicants aged 20-30: {((df['AGE_YEARS']>=20) & (df['AGE_YEARS']<30)).sum():,}
-- Applicants with bureau history: {(df.get('BUREAU_LOAN_COUNT', pd.Series([0]*len(df))) > 0).sum():,}
-
-Answer questions clearly and specifically. Always cite which data segment you're referring to.
-When you give a number, mention what it means for the business.
-If a question cannot be answered from the data, say so clearly and explain why.
-Keep answers concise but insightful — 3 to 6 sentences is ideal.
-        """
-        return context
-
-    # Chat interface
-    if 'messages' not in st.session_state:
-        st.session_state.messages = []
-        st.session_state.messages.append({
-            'role': 'assistant',
-            'content': "Hello! I'm your Credit Risk Data Assistant. I have full access to the Home Credit dataset with 307,511 applicants. Ask me anything about default rates, demographics, loan behavior, or risk patterns."
-        })
-
-    # Display chat history
-    for msg in st.session_state.messages:
-        if msg['role'] == 'user':
-            st.markdown(f"""
-            <div style="display:flex; justify-content:flex-end; margin:8px 0">
-                <div>
-                    <div class="chat-label" style="text-align:right">You</div>
-                    <div class="chat-user">{msg['content']}</div>
-                </div>
-            </div>""", unsafe_allow_html=True)
+    with right:
+        section("Loan Amount Distribution")
+        if "AMT_CREDIT" in filtered.columns:
+            fig = go.Figure()
+            for target, name, color in [(0, "Repaid", "#10b981"), (1, "Defaulted", "#ef4444")]:
+                values = filtered.loc[filtered["TARGET"] == target, "AMT_CREDIT"].dropna()
+                fig.add_trace(go.Histogram(x=values.clip(0, 1_500_000), name=name,
+                                           marker_color=color, opacity=.65, nbinsx=45))
+            fig.update_layout(
+                barmode="overlay", height=300, xaxis_title="Loan Amount",
+                yaxis_title="Applicants", plot_bgcolor="white", paper_bgcolor="white",
+                margin=dict(t=10, b=35, l=35, r=10),
+            )
+            st.plotly_chart(fig, use_container_width=True)
         else:
-            st.markdown(f"""
-            <div style="margin:8px 0">
-                <div class="chat-label">🤖 Assistant</div>
-                <div class="chat-assistant">{msg['content']}</div>
-            </div>""", unsafe_allow_html=True)
+            show_missing(["AMT_CREDIT"])
 
-    # Input
-    # user_input = st.chat_input("Ask a question about the credit risk data...")
-    st.markdown("### Ask a Question")
+    section("Default Rate by Income Type")
+    if has_columns(filtered, ["NAME_INCOME_TYPE", "TARGET"]):
+        income_def = (
+            filtered.groupby("NAME_INCOME_TYPE", dropna=False)["TARGET"]
+            .mean().mul(100).sort_values().reset_index(name="Default Rate")
+        )
+        fig = px.bar(income_def, x="Default Rate", y="NAME_INCOME_TYPE",
+                     orientation="h", text=income_def["Default Rate"].map(lambda x: f"{x:.1f}%"))
+        fig.update_traces(textposition="outside", marker_color="#3b82f6")
+        fig.update_layout(height=330, yaxis_title="", xaxis_title="Default Rate (%)",
+                          plot_bgcolor="white", paper_bgcolor="white")
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        show_missing(["NAME_INCOME_TYPE", "TARGET"])
 
-    user_input = st.text_input(
-    "Enter your question:",
-    placeholder="Example: Which income type has the highest default rate?")
+    section("Key Portfolio Observations")
+    insight_cols = st.columns(3)
+    observations = []
+    if has_columns(filtered, ["NAME_INCOME_TYPE", "TARGET"]):
+        rates = filtered.groupby("NAME_INCOME_TYPE")["TARGET"].mean().dropna() * 100
+        if not rates.empty:
+            observations.append(("Highest default-rate income segment",
+                                 f"{rates.idxmax()} ({rates.max():.1f}%)", "danger"))
+    if has_columns(filtered, ["AGE_GROUP", "TARGET"]):
+        rates = filtered.groupby("AGE_GROUP", observed=True)["TARGET"].mean().dropna() * 100
+        if not rates.empty:
+            observations.append(("Highest default-rate age segment",
+                                 f"{rates.idxmax()} ({rates.max():.1f}%)", "warning"))
+    if has_columns(filtered, ["EXT_SOURCE_2", "TARGET"]):
+        corr = filtered[["EXT_SOURCE_2", "TARGET"]].corr().iloc[0, 1]
+        if pd.notna(corr):
+            observations.append(("EXT_SOURCE_2 correlation with default",
+                                 f"{corr:.3f} (negative indicates higher scores associate with lower default)", "success"))
+    if not observations:
+        observations = [("Dataset loaded", f"{len(filtered):,} rows available for analysis", "success")]
+    for col, (label, value, kind) in zip(insight_cols, observations):
+        with col:
+            st.markdown(
+                f'<div class="insight-card {kind}"><strong>{label}</strong><br>{value}</div>',
+                unsafe_allow_html=True,
+            )
 
-    ask_button = st.button("Ask")
 
-    # if user_input:
-    if ask_button and user_input:
-        st.session_state.messages.append({'role': 'user', 'content': user_input})
+# -------------------------------------------------------------------
+# PAGE 2 - RISK SEGMENTATION
+# -------------------------------------------------------------------
+elif page == "🔍 Risk Segmentation":
+    header("🔍 Risk Segmentation",
+           "Explore how demographics, education, and family status relate to default risk")
 
-        with st.spinner("Analyzing data..."):
-            try:
-                context = build_context(filtered)
-                conversation = [{"role": "user", "content": context + f"\n\nUser question: {user_input}"}]
-
-                # Add previous turns (last 6 messages for context)
-                if len(st.session_state.messages) > 2:
-                    conversation = []
-                    conversation.append({"role": "user", "content": context})
-                    conversation.append({"role": "assistant", "content": "Understood. I'm ready to answer questions about this credit risk dataset."})
-                    for m in st.session_state.messages[-6:]:
-                        conversation.append({"role": m['role'], "content": m['content']})
-
-                # api_key = os.environ.get("GROK_API_KEY", "")
-                try:
-                     api_key = st.secrets["GROQ_API_KEY"]
-                except:
-                     api_key = os.getenv("GROQ_API_KEY", "")
-                if not api_key:
-                    reply = "⚠️ GROK_API_KEY not found. Please set it in your terminal before running the app."
-                else:
-                    response = requests.post(
-                        "https://api.groq.com/openai/v1/chat/completions",
-                        headers={
-                            "Content-Type": "application/json",
-                            "Authorization": f"Bearer {api_key}"
-                        },
-                        json={
-                            "model": "openai/gpt-oss-120b",
-                            "max_tokens": 1000,
-                            "messages": [
-                                {
-                                    "role": "system",
-                                    "content": "You are a financial data analyst assistant embedded in a credit risk dashboard. Be specific, cite exact numbers, and always connect your answer to business implications. Be concise."
-                                },
-                                *conversation
-                            ]
-                        },
-                        timeout=30
+    chart_pairs = [
+        ("NAME_EDUCATION_TYPE", "Default Rate by Education"),
+        ("NAME_FAMILY_STATUS", "Default Rate by Family Status"),
+        ("AGE_GROUP", "Default Rate by Age Group"),
+        ("NAME_HOUSING_TYPE", "Default Rate by Housing Type"),
+    ]
+    for start in (0, 2):
+        cols = st.columns(2)
+        for col, (field, title) in zip(cols, chart_pairs[start:start + 2]):
+            with col:
+                section(title)
+                if has_columns(filtered, [field, "TARGET"]):
+                    group = (
+                        filtered.groupby(field, observed=True, dropna=False)["TARGET"]
+                        .mean().mul(100).sort_values().reset_index(name="Default Rate")
                     )
+                    group[field] = group[field].astype(str)
+                    fig = px.bar(group, x="Default Rate", y=field, orientation="h",
+                                 text=group["Default Rate"].map(lambda x: f"{x:.1f}%"))
+                    fig.update_traces(textposition="outside", marker_color="#3b82f6")
+                    fig.update_layout(height=290, yaxis_title="", xaxis_title="Default Rate (%)",
+                                      margin=dict(t=10, b=10, l=10, r=55),
+                                      plot_bgcolor="white", paper_bgcolor="white")
+                    st.plotly_chart(fig, use_container_width=True)
+                else:
+                    show_missing([field, "TARGET"])
 
-                    if response.status_code == 200:
-                        data = response.json()
-                        reply = data['choices'][0]['message']['content']
-                    else:
-                        reply = f"API error {response.status_code}: {response.text}. Please check your GROK_API_KEY."
+    section("Risk Heatmap — Education × Family Status")
+    if has_columns(filtered, ["NAME_EDUCATION_TYPE", "NAME_FAMILY_STATUS", "TARGET"]):
+        pivot = filtered.pivot_table(
+            values="TARGET", index="NAME_EDUCATION_TYPE",
+            columns="NAME_FAMILY_STATUS", aggfunc="mean",
+        ) * 100
+        if not pivot.empty:
+            fig = px.imshow(pivot.round(1), color_continuous_scale="RdYlGn_r",
+                            text_auto=True, aspect="auto",
+                            labels=dict(color="Default %"))
+            fig.update_layout(height=350)
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption("Darker red indicates a higher observed default rate.")
+        else:
+            st.info("Not enough data for this heatmap under the current filters.")
+    else:
+        show_missing(["NAME_EDUCATION_TYPE", "NAME_FAMILY_STATUS", "TARGET"])
 
-            except Exception as e:
-                reply = f"Connection error: {str(e)}. Make sure you set your GROK_API_KEY in the terminal."
 
-        st.session_state.messages.append({'role': 'assistant', 'content': reply})
+# -------------------------------------------------------------------
+# PAGE 3 - CREDIT BEHAVIOR
+# -------------------------------------------------------------------
+elif page == "📈 Credit Behavior":
+    header("📈 Credit Behavior Analysis",
+           "Explore income, loan amounts, external scores, and repayment-related indicators")
+
+    left, right = st.columns(2)
+    with left:
+        section("Income vs Loan Amount")
+        if has_columns(filtered, ["AMT_INCOME_TOTAL", "AMT_CREDIT", "TARGET"]):
+            sample = filtered.sample(min(5000, len(filtered)), random_state=42) if len(filtered) else filtered
+            sample = sample.copy()
+            sample["Status"] = sample["TARGET"].map({0: "Repaid", 1: "Defaulted"})
+            fig = px.scatter(sample, x="AMT_INCOME_TOTAL", y="AMT_CREDIT",
+                             color="Status",
+                             color_discrete_map={"Repaid": "#10b981", "Defaulted": "#ef4444"},
+                             opacity=.45)
+            fig.update_layout(height=320, plot_bgcolor="white", paper_bgcolor="white")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            show_missing(["AMT_INCOME_TOTAL", "AMT_CREDIT", "TARGET"])
+
+    with right:
+        section("Credit-to-Income Ratio by Default Status")
+        if has_columns(filtered, ["CREDIT_INCOME_RATIO", "TARGET"]):
+            fig = go.Figure()
+            for target, name, color in [(0, "Repaid", "#10b981"), (1, "Defaulted", "#ef4444")]:
+                vals = filtered.loc[filtered["TARGET"] == target, "CREDIT_INCOME_RATIO"].dropna().clip(0, 15)
+                if not vals.empty:
+                    fig.add_trace(go.Violin(y=vals, name=name, fillcolor=color,
+                                            line_color=color, opacity=.7, box_visible=True))
+            fig.update_layout(height=320, yaxis_title="Credit / Income Ratio",
+                              plot_bgcolor="white", paper_bgcolor="white")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            show_missing(["CREDIT_INCOME_RATIO", "TARGET"])
+
+    left, right = st.columns(2)
+    with left:
+        section("External Credit Scores vs Default")
+        sources = [c for c in ["EXT_SOURCE_2", "EXT_SOURCE_3"] if c in filtered.columns]
+        if sources:
+            fig = go.Figure()
+            for source in sources:
+                for target, status, color in [(0, "Repaid", "#10b981"), (1, "Defaulted", "#ef4444")]:
+                    vals = filtered.loc[filtered["TARGET"] == target, source].dropna()
+                    if not vals.empty:
+                        fig.add_trace(go.Box(y=vals, name=f"{source} - {status}",
+                                             marker_color=color, boxmean=True))
+            fig.update_layout(height=320, yaxis_title="External Credit Score",
+                              plot_bgcolor="white", paper_bgcolor="white", showlegend=False)
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            show_missing(["EXT_SOURCE_2 or EXT_SOURCE_3"])
+
+    with right:
+        section("Bureau Loan Count vs Default Rate")
+        if has_columns(filtered, ["BUREAU_LOAN_COUNT", "TARGET"]):
+            temp = filtered.copy()
+            temp["BUREAU_LOAN_BUCKET"] = pd.cut(
+                temp["BUREAU_LOAN_COUNT"],
+                bins=[-np.inf, 0, 2, 5, 10, np.inf],
+                labels=["0 loans", "1-2 loans", "3-5 loans", "6-10 loans", "10+ loans"],
+            )
+            group = temp.groupby("BUREAU_LOAN_BUCKET", observed=True)["TARGET"].mean().mul(100).reset_index(name="Default Rate")
+            fig = px.bar(group, x="BUREAU_LOAN_BUCKET", y="Default Rate", text="Default Rate")
+            fig.update_traces(marker_color="#8b5cf6",
+                              texttemplate="%{text:.1f}%", textposition="outside")
+            fig.update_layout(height=320, xaxis_title="Bureau loan count",
+                              yaxis_title="Default Rate (%)",
+                              plot_bgcolor="white", paper_bgcolor="white")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.info("BUREAU_LOAN_COUNT is not present in this CSV; bureau analysis is skipped.")
+
+    section("Monthly Payment Burden (Annuity / Income)")
+    if has_columns(filtered, ["ANNUITY_INCOME_RATIO", "TARGET"]):
+        fig = go.Figure()
+        for target, name, color in [(0, "Repaid", "#10b981"), (1, "Defaulted", "#ef4444")]:
+            vals = filtered.loc[filtered["TARGET"] == target, "ANNUITY_INCOME_RATIO"].dropna().clip(0, .5)
+            if not vals.empty:
+                fig.add_trace(go.Histogram(x=vals, name=name, marker_color=color,
+                                           opacity=.65, nbinsx=50, histnorm="percent"))
+        fig.update_layout(barmode="overlay", height=300,
+                          xaxis_title="Monthly Annuity / Annual Income",
+                          yaxis_title="% of applicants",
+                          plot_bgcolor="white", paper_bgcolor="white")
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        show_missing(["ANNUITY_INCOME_RATIO", "TARGET"])
+
+
+# -------------------------------------------------------------------
+# PAGE 4 - AI ASSISTANT
+# -------------------------------------------------------------------
+elif page == "🤖 AI Assistant":
+    header("🤖 AI Financial Data Assistant",
+           "Ask questions about the currently filtered dataset in plain English")
+
+    st.markdown(
+        '<div class="insight-card success"><strong>Try asking:</strong><br>'
+        'Which income type has the highest default rate? · Compare default rates by gender · '
+        'What is the average income of defaulted applicants?</div>',
+        unsafe_allow_html=True,
+    )
+
+    def build_context(data: pd.DataFrame) -> str:
+        lines = [
+            "You are a data analyst assistant. Answer only from the dataset summary below.",
+            f"Applicants in current filtered data: {len(data):,}",
+            f"Defaults: {int(data['TARGET'].sum()):,}" if len(data) else "Defaults: 0",
+            f"Default rate: {data['TARGET'].mean() * 100:.2f}%" if len(data) else "Default rate: 0%",
+        ]
+        for col in ["AMT_CREDIT", "AMT_INCOME_TOTAL", "AGE_YEARS"]:
+            if col in data.columns:
+                lines.append(f"Average {col}: {data[col].mean():,.2f}")
+        for col in [
+            "NAME_INCOME_TYPE", "NAME_EDUCATION_TYPE", "CODE_GENDER",
+            "AGE_GROUP", "NAME_CONTRACT_TYPE", "NAME_HOUSING_TYPE",
+            "NAME_FAMILY_STATUS",
+        ]:
+            if col in data.columns:
+                rates = data.groupby(col, observed=True, dropna=False)["TARGET"].mean().mul(100)
+                lines.append(f"\nDefault rates by {col} (%):\n{rates.round(2).to_string()}")
+        lines.append(
+            "\nExplain business meaning briefly. Do not claim causation. "
+            "If the data does not contain the requested information, say so."
+        )
+        return "\n".join(lines)
+
+    if "messages" not in st.session_state:
+        st.session_state.messages = [
+            {"role": "assistant", "content": "Hello! Ask me about default rates, applicant segments, or credit behavior."}
+        ]
+
+    for message in st.session_state.messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    user_question = st.chat_input("Ask a question about the credit risk data...")
+    if user_question:
+        st.session_state.messages.append({"role": "user", "content": user_question})
+        with st.chat_message("user"):
+            st.markdown(user_question)
+
+        # Support both GROQ_API_KEY and the older GROK_API_KEY spelling.
+        api_key = os.getenv("GROQ_API_KEY") or os.getenv("GROK_API_KEY")
+        try:
+            api_key = st.secrets.get("GROQ_API_KEY", api_key) or st.secrets.get("GROK_API_KEY", api_key)
+        except Exception:
+            pass
+
+        if not api_key:
+            answer = (
+                "The AI service key is not configured. Add GROQ_API_KEY to your "
+                "Streamlit secrets or environment variables. The dashboard charts remain available."
+            )
+        else:
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a concise credit-risk data analyst. Use only the supplied "
+                        "dataset context, give exact figures when available, and distinguish "
+                        "correlation from causation."
+                    ),
+                },
+                {"role": "user", "content": build_context(filtered) + f"\n\nQuestion: {user_question}"},
+            ]
+            try:
+                response = requests.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}",
+                             "Content-Type": "application/json"},
+                    json={"model": "llama-3.3-70b-versatile",
+                          "max_tokens": 900, "messages": messages},
+                    timeout=45,
+                )
+                response.raise_for_status()
+                answer = response.json()["choices"][0]["message"]["content"]
+            except requests.RequestException as exc:
+                answer = f"Could not connect to the AI service: {exc}"
+            except (KeyError, IndexError, ValueError) as exc:
+                answer = f"The AI service returned an unexpected response: {exc}"
+
+        st.session_state.messages.append({"role": "assistant", "content": answer})
         st.rerun()
 
-    # Clear chat
     if st.button("🗑️ Clear Chat"):
         st.session_state.messages = []
         st.rerun()
