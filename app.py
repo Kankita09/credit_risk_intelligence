@@ -14,7 +14,7 @@ import streamlit as st
 # -------------------------------------------------------------------
 # Page configuration
 # -------------------------------------------------------------------
-st.set_page_config(
+st.set_page_config(  
     page_title="Credit Risk Intelligence",
     page_icon="🏦",
     layout="wide",
